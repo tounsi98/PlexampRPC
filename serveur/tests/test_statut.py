@@ -1,0 +1,60 @@
+import os, stat, sys, tempfile, time, unittest, urllib.error, io
+T = tempfile.mkdtemp()
+os.environ.update(PLEX_USER='Moi', DATA_DIR=T, DISCORD_CLIENT_ID='1', PLEX_TOKEN='x', PRESENCE_BIN=f'{T}/faux')
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import plex_statut as S
+
+
+def piste(u='Moi', etat='playing', typ='track', **k):
+    return dict({'type': typ, 'ratingKey': '5', 'title': 'T', 'grandparentTitle': 'A', 'parentTitle': 'Alb', 'duration': 200000,
+                 'viewOffset': 50000, 'User': {'title': u}, 'Player': {'state': etat}}, **k)
+
+
+class Tests(unittest.TestCase):
+    def setUp(s):
+        s.web = S.web
+    def tearDown(s):
+        S.web = s.web
+    def lit(s, *l):
+        S.web = lambda *a, **k: {'MediaContainer': {'Metadata': list(l)}}
+        return S.lecture()
+    def test_filtre(s):
+        s.assertIsNone(s.lit(piste(u='Autre'), piste(etat='paused'), piste(typ='movie')))
+        m = s.lit(piste(u='Autre'), piste(originalTitle='X, Y'))
+        s.assertEqual(m['artiste'], 'X, Y')
+        s.assertAlmostEqual(time.time() - m['debut'], 50, delta=1)
+    def test_change(s):
+        a = {'cle': '1', 'debut': 1000}
+        for b, v in ((None, True), (dict(a, debut=1010), False), (dict(a, debut=1030), True), (dict(a, debut=990), True), (dict(a, cle='2'), True)):
+            s.assertEqual(S.change(a, b), v)
+        s.assertFalse(S.change(None, None))
+    def test_commande(s):
+        S.web = lambda *a, **k: {'data': [{'artist': {'name': 'A'}, 'title': 'Q', 'album': {'title': 'Autre', 'cover_big': 'u1'}},
+                                          {'artist': {'name': 'A'}, 'title': 'Q (Live)', 'album': {'title': 'Alb\tum', 'cover_big': 'u2'}}]}
+        c = S.commande({'titre': 'Q', 'artiste': 'A, B', 'album': 'Alb\tum', 'debut': 10, 'duree': 5}).split('\t')
+        s.assertEqual((len(c), len(c[1]), c[3], c[4], c[5], c[6]), (7, 2, 'Alb um', 'u2', '10', '15'))
+    def test_jetons(s):
+        S.garder({'access_token': 'a', 'refresh_token': 'r', 'expires_in': 999999})
+        s.assertEqual(stat.S_IMODE(os.stat(S.JETONS).st_mode), 0o600)
+        s.assertEqual(S.jeton(), 'a')
+        S.garder({'access_token': 'a', 'refresh_token': 'r', 'expires_in': 5})
+        S.web = lambda *a, **k: {'access_token': 'b', 'refresh_token': 'r2', 'expires_in': 999999}
+        s.assertEqual(S.jeton(), 'b')
+        S.garder({'access_token': 'a', 'refresh_token': 'r', 'expires_in': 5})
+        def ko(*a, **k): raise urllib.error.HTTPError('u', 400, 'x', {}, io.BytesIO(b'{}'))
+        S.web = ko
+        s.assertRaises(SystemExit, S.jeton)
+    def test_boucle(s):
+        with open(S.PRESENCE, 'w') as f: f.write(f'#!/bin/sh\ncat >> {T}/recu\n')
+        os.chmod(S.PRESENCE, 0o755)
+        S.garder({'access_token': 'JET', 'refresh_token': 'r', 'expires_in': 999999})
+        m = {'cle': '1', 'titre': 'Tt', 'artiste': 'Aa', 'album': 'Bb', 'debut': 1000.0, 'duree': 9}
+        suite = iter([None, m, m, None])
+        S.lecture, S.pochette, S.INTERVALLE, anc, poc = lambda: next(suite), lambda m: '-', .05, S.lecture, S.pochette
+        try: s.assertRaises((StopIteration, RuntimeError), S.boucle)
+        finally: S.lecture, S.pochette = anc, poc
+        time.sleep(.3)
+        s.assertEqual([l.split('\t')[0] for l in open(f'{T}/recu').read().splitlines()], ['TOKEN', 'SET', 'CLEAR'])
+
+
+unittest.main()

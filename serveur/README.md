@@ -1,0 +1,21 @@
+# Version serveur Linux
+
+PlexampRPC d'origine est une application Windows : elle a besoin de Discord ouvert sur le même PC.
+Ce dossier contient un programme indépendant, sans code repris de l'original, qui tourne sur un serveur Linux.
+Il affiche sur Discord la musique d'un compte Plex, même si elle est jouée par **Plexamp sur iPhone** et qu'aucun PC n'est allumé.
+
+- `plex_statut.py` lit les lectures en cours de Plex et choisit la pochette (Deezer, jamais une adresse du serveur Plex).
+- `presence.cpp` publie le statut avec le [Social SDK de Discord](https://docs.discord.com/developers/discord-social-sdk/overview). Aucun jeton de compte Discord personnel n'est utilisé.
+
+## Installation
+1. Sur le [portail développeur](https://discord.com/developers/applications), crée une équipe puis une application. Son nom s'affichera après « Écoute ».
+2. Onglet OAuth2 : active **Public Client**.
+3. Onglet Discord Social SDK : remplis le formulaire, puis télécharge le SDK **C++**.
+4. Décompresse-le dans `sdk/` pour obtenir `sdk/discord_social_sdk/include/discordpp.h`. Le SDK n'est pas inclus ici.
+5. Crée `.env` avec `PLEX_USER`, `DISCORD_CLIENT_ID` et `PLEX_PREFERENCES` (chemin de `Preferences.xml`).
+6. `mkdir -p data && docker compose build && docker compose run --rm plexamp-discord python plex_statut.py lier`
+7. `docker compose up -d`
+
+`docker compose run --rm plexamp-discord python plex_statut.py voir` montre ce qui serait publié.
+
+Tests : `python3 tests/test_statut.py`

@@ -9,6 +9,8 @@ PlexampRPC displays currently playing Plex music as Discord Rich Presence, while
 <img src="https://i.imgur.com/2x8HjMt.png" height="330" />
 </p>
 
+> **Fork :** version serveur Linux, sans PC Windows ni Discord ouvert, dans [`serveur/`](serveur/README.md).
+
 ## Features
 - Proper Album Art for your Music
 - Uses Track Artist instead of Album Artist if available

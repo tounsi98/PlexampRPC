@@ -23,6 +23,15 @@ class Tests(unittest.TestCase):
         m = s.lit(piste(u='Autre'), piste(originalTitle='X, Y'))
         s.assertEqual(m['artiste'], 'X, Y')
         s.assertAlmostEqual(time.time() - m['debut'], 50, delta=1)
+    def test_liens(s):
+        S._serveur = ''
+        S.web = lambda *a, **k: {'MediaContainer': {'machineIdentifier': 'SRV'}}
+        x = {'ratingKey': '5', 'parentRatingKey': '4', 'guid': 'plex://track/ab12', 'parentGuid': 'plex://album/c3', 'grandparentGuid': 'local://9'}
+        p, a = S.liens(x)
+        s.assertEqual(p, 'https://app.plex.tv/desktop/#!/server/SRV/details?key=%2Flibrary%2Fmetadata%2F4')
+        s.assertEqual(a, 'https://listen.plex.tv/track/ab12?source=SRV&key=%2Flibrary%2Fmetadata%2F5&parentGuid=c3')
+        s.assertEqual(S.liens(dict(x, guid='local://5')), (p, '-'))
+        s.assertNotIn('oken', p + a)
     def test_change(s):
         a = {'cle': '1', 'debut': 1000}
         for b, v in ((None, True), (dict(a, debut=1010), False), (dict(a, debut=1030), True), (dict(a, debut=990), True), (dict(a, cle='2'), True)):
@@ -32,7 +41,7 @@ class Tests(unittest.TestCase):
         S.web = lambda *a, **k: {'data': [{'artist': {'name': 'A'}, 'title': 'Q', 'album': {'title': 'Autre', 'cover_big': 'u1'}},
                                           {'artist': {'name': 'A'}, 'title': 'Q (Live)', 'album': {'title': 'Alb\tum', 'cover_big': 'u2'}}]}
         c = S.commande({'titre': 'Q', 'artiste': 'A, B', 'album': 'Alb\tum', 'debut': 10, 'duree': 5}).split('\t')
-        s.assertEqual((len(c), len(c[1]), c[3], c[4], c[5], c[6]), (7, 2, 'Alb um', 'u2', '10', '15'))
+        s.assertEqual((len(c), len(c[1]), c[3], c[4], c[5], c[6]), (9, 2, 'Alb um', 'u2', '10', '15'))
     def test_jetons(s):
         S.garder({'access_token': 'a', 'refresh_token': 'r', 'expires_in': 999999})
         s.assertEqual(stat.S_IMODE(os.stat(S.JETONS).st_mode), 0o600)

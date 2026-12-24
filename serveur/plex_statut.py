@@ -106,6 +106,35 @@ def jeton_plex():
         return re.search(r'PlexOnlineToken="([^"]+)"', f.read())[1]
 
 
+_serveur = ''
+
+
+def liens(x):
+    """(Plex web, Plexamp mobile), « - » si absent. Aucun jeton : il faut un compte ayant accès à la bibliothèque.
+
+    Plex web n'a pas de page par morceau : page de l'album (comme Tautulli). Le lien Plexamp n'existe que pour les
+    morceaux reconnus par Plex (guid plex://track/…) ; sans l'appli mobile, listen.plex.tv peut répondre 401.
+    """
+    global _serveur
+    if E('LIENS', '1') != '1':
+        return '-', '-'
+    try:
+        _serveur = _serveur or web(f'{PLEX}/identity', h={'Accept': 'application/json'})['MediaContainer']['machineIdentifier']
+    except (OSError, ValueError, KeyError):
+        return '-', '-'
+    cle = lambda k: urllib.parse.quote(f'/library/metadata/{k}', safe='')
+    album = x.get('parentRatingKey')
+    plex = f'https://app.plex.tv/desktop/#!/server/{_serveur}/details?key={cle(album)}' if album else '-'
+    m = re.fullmatch(r'plex://track/([0-9a-f]+)', x.get('guid', ''))
+    if not m:
+        return plex, '-'
+    q = {'source': _serveur, 'key': f"/library/metadata/{x.get('ratingKey')}"}
+    for k in ('parentGuid', 'grandparentGuid'):
+        if x.get(k, '').startswith('plex://'):
+            q[k] = x[k].rsplit('/', 1)[1]
+    return plex, f'https://listen.plex.tv/track/{m[1]}?{urllib.parse.urlencode(q)}'
+
+
 def lecture():
     """Morceau en cours du compte suivi, ou None (rien, pause, autre média)."""
     mc = web(f'{PLEX}/status/sessions', h={'Accept': 'application/json', 'X-Plex-Token': jeton_plex()})['MediaContainer']
@@ -114,7 +143,7 @@ def lecture():
                 and x.get('Player', {}).get('state') == 'playing':
             return {'cle': x.get('ratingKey'), 'titre': x['title'], 'album': x.get('parentTitle') or x['title'],
                     'artiste': x.get('originalTitle') or x.get('grandparentTitle', ''),
-                    'duree': x.get('duration', 0) / 1000, 'debut': time.time() - x.get('viewOffset', 0) / 1000}
+                    'liens': liens(x), 'duree': x.get('duration', 0) / 1000, 'debut': time.time() - x.get('viewOffset', 0) / 1000}
     return None
 
 
@@ -151,7 +180,7 @@ def champ(s):
 
 def commande(m):
     return '\t'.join(['SET', champ(m['titre']), champ(m['artiste']), champ(m['album']), pochette(m),
-                      str(int(m['debut'])), str(int(m['debut'] + m['duree']))])
+                      str(int(m['debut'])), str(int(m['debut'] + m['duree'])), *m.get('liens', ('-', '-'))])
 
 
 def change(avant, m):

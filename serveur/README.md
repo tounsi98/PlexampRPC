@@ -18,4 +18,7 @@ Il affiche sur Discord la musique d'un compte Plex, même si elle est jouée par
 
 `docker compose run --rm plexamp-discord python plex_statut.py voir` montre ce qui serait publié.
 
+Le titre, la pochette et un bouton ouvrent l'album dans Plex ; un second bouton ouvre le morceau dans Plexamp sur téléphone.
+Ces liens rendent public l'identifiant du serveur Plex (sans donner d'accès) : `LIENS: "0"` dans `docker-compose.yml` les retire.
+
 Tests : `python3 tests/test_statut.py`

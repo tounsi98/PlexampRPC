@@ -1,6 +1,7 @@
 // Publie le statut « Écoute … » avec le Discord Social SDK, sans application Discord sur la machine.
 // Commandes lues sur l'entrée standard, champs séparés par des tabulations :
-//   TOKEN <jeton>  |  SET <titre> <artiste> <album> <pochette> <début> <fin>  |  CLEAR
+//   TOKEN <jeton>  |  SET <titre> <artiste> <album> <pochette> <début> <fin> <lien Plex> <lien Plexamp>  |  CLEAR
+// « - » = absent (pochette, liens)
 #define DISCORDPP_IMPLEMENTATION
 #include "discordpp.h"
 
@@ -60,7 +61,7 @@ int main() {
                         if (!r.Successful()) std::cerr << "Jeton refusé : " << r.Error() << "\n";
                         else if (!connecte) { connecte = true; client->Connect(); }
                     });
-                } else if (c[0] == "SET" && c.size() == 7) { voulu = c; a_publier = true; }
+                } else if (c[0] == "SET" && c.size() == 9) { voulu = c; a_publier = true; }
                 else if (c[0] == "CLEAR") { voulu.clear(); a_publier = true; }
             }
             if (fini) { client->ClearRichPresence(); break; }
@@ -77,6 +78,18 @@ int main() {
                 discordpp::ActivityAssets img;
                 if (voulu[4] != "-") img.SetLargeImage(voulu[4]);
                 img.SetLargeText(voulu[3]);
+                auto bouton = [&a](const char* nom, const std::string& lien) {
+                    discordpp::ActivityButton b;
+                    b.SetLabel(nom);
+                    b.SetUrl(lien);
+                    a.AddButton(b);
+                };
+                if (voulu[7] != "-") {
+                    a.SetDetailsUrl(voulu[7]);
+                    if (voulu[4] != "-") img.SetLargeUrl(voulu[7]);
+                    bouton("Ouvrir dans Plex", voulu[7]);
+                }
+                if (voulu[8] != "-") bouton("Plexamp (téléphone)", voulu[8]);
                 a.SetAssets(img);
                 discordpp::ActivityTimestamps t;
                 t.SetStart(std::stoull(voulu[5]));

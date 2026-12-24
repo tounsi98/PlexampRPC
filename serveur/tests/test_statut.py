@@ -35,6 +35,23 @@ class Tests(unittest.TestCase):
         s.assertEqual(a, 'https://listen.plex.tv/track/ab12?source=SRV&key=%2Flibrary%2Fmetadata%2F5&parentGuid=c3')
         s.assertEqual(S.liens(dict(x, guid='local://5')), (p, '-'))
         s.assertNotIn('oken', p + a)
+    def test_video(s):
+        film = piste(typ='movie', title='Film', year=1999, librarySectionTitle='Films', ratingKey='7')
+        ep = piste(typ='episode', title='Ép', grandparentTitle='Série', parentIndex=2, index=5, librarySectionTitle='Reacts', grandparentRatingKey='8')
+        s.assertIsNone(s.lit(film, ep))                              # désactivé par défaut
+        S.VIDEOS = ['Films', 'Séries']
+        s.addCleanup(setattr, S, 'VIDEOS', [])
+        s.assertIsNone(s.lit(ep))                                    # bibliothèque exclue
+        s.assertEqual(s.lit(piste(), film)['artiste'], '1999')       # la vidéo passe avant la musique
+        m = s.lit(dict(ep, librarySectionTitle='Séries'))
+        s.assertEqual((m['titre'], m['artiste'], m['fiche']), ('Série', 'S02E05 · Ép', '8'))
+        S.TMDB = 'k'
+        def web(u, *a, **k):
+            if 'themoviedb' in u: return {'tv_results': [{'poster_path': '/p.jpg'}]}
+            return {'MediaContainer': {'Metadata': [{'type': 'show', 'guid': 'com.plexapp.agents.hama://tvdb-72454?lang=fr'}]}}
+        S.web = web
+        c = S.commande(m).split('\t')
+        s.assertEqual(c[1:5] + [c[6]], ['regarde', 'Plex', 'Série', 'S02E05 · Ép', 'https://image.tmdb.org/t/p/w500/p.jpg'])
     def test_change(s):
         a = {'cle': '1', 'debut': 1000}
         for b, v in ((None, True), (dict(a, debut=1010), False), (dict(a, debut=1030), True), (dict(a, debut=990), True), (dict(a, cle='2'), True)):
@@ -44,7 +61,7 @@ class Tests(unittest.TestCase):
         S.web = lambda *a, **k: {'data': [{'artist': {'name': 'A'}, 'title': 'Q', 'album': {'title': 'Autre', 'cover_big': 'u1'}},
                                           {'artist': {'name': 'A'}, 'title': 'Q (Live)', 'album': {'title': 'Alb\tum', 'cover_big': 'u2'}}]}
         c = S.commande({'titre': 'Q', 'artiste': 'A, B', 'album': 'Alb\tum', 'debut': 10, 'duree': 5}).split('\t')
-        s.assertEqual((len(c), len(c[1]), c[3], c[4], c[5], c[6]), (9, 2, 'Alb um', 'u2', '10', '15'))
+        s.assertEqual((len(c), len(c[3]), c[5], c[6], c[7], c[8]), (11, 2, 'Alb um', 'u2', '10', '15'))
     def test_jetons(s):
         S.garder({'access_token': 'a', 'refresh_token': 'r', 'expires_in': 999999})
         s.assertEqual(stat.S_IMODE(os.stat(S.JETONS).st_mode), 0o600)

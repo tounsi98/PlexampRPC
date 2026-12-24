@@ -1,6 +1,6 @@
 // Publie le statut « Écoute … » avec le Discord Social SDK, sans application Discord sur la machine.
 // Commandes lues sur l'entrée standard, champs séparés par des tabulations :
-//   TOKEN <jeton>  |  SET <titre> <artiste> <album> <pochette> <début> <fin> <lien Plex> <lien Plexamp>  |  CLEAR
+//   TOKEN <jeton>  |  SET <ecoute|regarde> <nom affiché> <titre> <artiste> <album> <pochette> <début> <fin> <lien Plex> <lien Plexamp>  |  CLEAR
 // « - » = absent (pochette, liens)
 #define DISCORDPP_IMPLEMENTATION
 #include "discordpp.h"
@@ -61,7 +61,7 @@ int main() {
                         if (!r.Successful()) std::cerr << "Jeton refusé : " << r.Error() << "\n";
                         else if (!connecte) { connecte = true; client->Connect(); }
                     });
-                } else if (c[0] == "SET" && c.size() == 9) { voulu = c; a_publier = true; }
+                } else if (c[0] == "SET" && c.size() == 11) { voulu = c; a_publier = true; }
                 else if (c[0] == "CLEAR") { voulu.clear(); a_publier = true; }
             }
             if (fini) { client->ClearRichPresence(); break; }
@@ -71,29 +71,30 @@ int main() {
             if (voulu.empty()) client->ClearRichPresence();
             else {
                 discordpp::Activity a;
-                a.SetType(discordpp::ActivityTypes::Listening);
+                a.SetType(voulu[1] == "regarde" ? discordpp::ActivityTypes::Watching : discordpp::ActivityTypes::Listening);
+                a.SetName(voulu[2]);
                 a.SetStatusDisplayType(discordpp::StatusDisplayTypes::Details);
-                a.SetDetails(voulu[1]);
-                a.SetState(voulu[2]);
+                a.SetDetails(voulu[3]);
+                a.SetState(voulu[4]);
                 discordpp::ActivityAssets img;
-                if (voulu[4] != "-") img.SetLargeImage(voulu[4]);
-                img.SetLargeText(voulu[3]);
+                if (voulu[6] != "-") img.SetLargeImage(voulu[6]);
+                img.SetLargeText(voulu[5]);
                 auto bouton = [&a](const char* nom, const std::string& lien) {
                     discordpp::ActivityButton b;
                     b.SetLabel(nom);
                     b.SetUrl(lien);
                     a.AddButton(b);
                 };
-                if (voulu[7] != "-") {
-                    a.SetDetailsUrl(voulu[7]);
-                    if (voulu[4] != "-") img.SetLargeUrl(voulu[7]);
-                    bouton("Ouvrir dans Plex", voulu[7]);
+                if (voulu[9] != "-") {
+                    a.SetDetailsUrl(voulu[9]);
+                    if (voulu[6] != "-") img.SetLargeUrl(voulu[9]);
+                    bouton("Ouvrir dans Plex", voulu[9]);
                 }
-                if (voulu[8] != "-") bouton("Plexamp (téléphone)", voulu[8]);
+                if (voulu[10] != "-") bouton("Plexamp (téléphone)", voulu[10]);
                 a.SetAssets(img);
                 discordpp::ActivityTimestamps t;
-                t.SetStart(std::stoull(voulu[5]));
-                t.SetEnd(std::stoull(voulu[6]));
+                t.SetStart(std::stoull(voulu[7]));
+                t.SetEnd(std::stoull(voulu[8]));
                 a.SetTimestamps(t);
                 client->UpdateRichPresence(a, [](discordpp::ClientResult r) {
                     if (!r.Successful()) std::cerr << "Statut refusé : " << r.Error() << "\n";

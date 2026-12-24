@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Musique jouée par UN compte Plex, quel que soit l'appareil (Plexamp iOS compris) → statut Discord.
+"""Musique (et vidéos, si VIDEOS est réglé) de UN compte Plex, quel que soit l'appareil (Plexamp iOS compris) → statut Discord.
 
   plex_statut.py lier    relie le compte Discord (code à saisir sur discord.com/activate), une seule fois
   plex_statut.py         tourne en continu
@@ -27,6 +27,9 @@ PRESENCE = E('PRESENCE_BIN', '/app/presence')
 CLIENT, SECRET = E('DISCORD_CLIENT_ID', ''), E('DISCORD_CLIENT_SECRET', '')
 SCOPES = 'openid sdk.social_layer_presence'
 INTERVALLE = 5
+VIDEOS = [b.strip() for b in E('VIDEOS', '').split(',') if b.strip()]     # bibliothèques affichées en « Regarde » ; vide = aucune
+TMDB = E('TMDB_API_KEY', '')
+IMAGE = 'https://raw.githubusercontent.com/Dyvinia/PlexampRPC/master/Resources/PlexIcon.png'
 UA = {'User-Agent': 'plex-statut/1.0'}
 
 
@@ -123,7 +126,7 @@ def liens(x):
     except (OSError, ValueError, KeyError):
         return '-', '-'
     cle = lambda k: urllib.parse.quote(f'/library/metadata/{k}', safe='')
-    album = x.get('parentRatingKey')
+    album = x.get('parentRatingKey') if x.get('type', 'track') == 'track' else x.get('ratingKey')
     plex = f'https://app.plex.tv/desktop/#!/server/{_serveur}/details?key={cle(album)}' if album else '-'
     m = re.fullmatch(r'plex://track/([0-9a-f]+)', x.get('guid', ''))
     if not m or E('LIEN_PLEXAMP', '0') != '1':        # coupé : sur iPhone, Discord ouvre Safari au lieu de l'appli
@@ -136,15 +139,26 @@ def liens(x):
 
 
 def lecture():
-    """Morceau en cours du compte suivi, ou None (rien, pause, autre média)."""
+    """Ce que regarde ou écoute le compte suivi (la vidéo passe avant la musique), ou None (rien, pause, exclu)."""
     mc = web(f'{PLEX}/status/sessions', h={'Accept': 'application/json', 'X-Plex-Token': jeton_plex()})['MediaContainer']
+    musique = None
     for x in mc.get('Metadata', []):
-        if x.get('type') == 'track' and x.get('User', {}).get('title', '').lower() == COMPTE.lower() \
-                and x.get('Player', {}).get('state') == 'playing':
-            return {'cle': x.get('ratingKey'), 'titre': x['title'], 'album': x.get('parentTitle') or x['title'],
-                    'artiste': x.get('originalTitle') or x.get('grandparentTitle', ''),
-                    'liens': liens(x), 'duree': x.get('duration', 0) / 1000, 'debut': time.time() - x.get('viewOffset', 0) / 1000}
-    return None
+        if x.get('User', {}).get('title', '').lower() != COMPTE.lower() \
+                or x.get('Player', {}).get('state') not in ('playing', 'buffering'):
+            continue
+        t, bib = x.get('type'), x.get('librarySectionTitle', '')
+        m = {'cle': x.get('ratingKey'), 'duree': x.get('duration', 0) / 1000, 'debut': time.time() - x.get('viewOffset', 0) / 1000}
+        if t == 'track':
+            musique = musique or m | {'genre': 'ecoute', 'titre': x['title'], 'album': x.get('parentTitle') or x['title'],
+                                      'artiste': x.get('originalTitle') or x.get('grandparentTitle', ''), 'liens': liens(x)}
+        elif t == 'movie' and bib in VIDEOS:
+            return m | {'genre': 'regarde', 'titre': x['title'], 'artiste': str(x.get('year') or 'Film'), 'album': x['title'],
+                        'liens': liens(x), 'fiche': x.get('ratingKey')}
+        elif t == 'episode' and bib in VIDEOS:
+            serie = x.get('grandparentTitle') or x['title']
+            return m | {'genre': 'regarde', 'titre': serie, 'album': serie, 'liens': liens(x), 'fiche': x.get('grandparentRatingKey'),
+                        'artiste': f"S{x.get('parentIndex', 0):02d}E{x.get('index', 0):02d} · {x['title']}"}
+    return musique
 
 
 def simple(s):
@@ -172,6 +186,32 @@ def pochette(m):
     return _pochettes[k]
 
 
+def affiche(m):
+    """Affiche publique TMDb du film ou de la série, sinon l'image Plex."""
+    k = ('video', m['fiche'])
+    if k in _pochettes:
+        return _pochettes[k]
+    chemin = None
+    try:
+        x = web(f"{PLEX}/library/metadata/{m['fiche']}", h={'Accept': 'application/json', 'X-Plex-Token': jeton_plex()})['MediaContainer']['Metadata'][0]
+        ids = dict(g['id'].split('://', 1) for g in x.get('Guid', []) if '://' in g.get('id', ''))
+        hama = re.search(r'hama://tvdb\d?-(\d+)', x.get('guid', ''))
+        if hama:
+            ids.setdefault('tvdb', hama[1])
+        genre = 'movie' if x['type'] == 'movie' else 'tv'
+        q = urllib.parse.urlencode({'api_key': TMDB, 'language': 'fr-FR'})
+        if TMDB and ids.get('tmdb'):
+            chemin = web(f"https://api.themoviedb.org/3/{genre}/{ids['tmdb']}?{q}").get('poster_path')
+        elif TMDB and ids.get('tvdb'):
+            l = web(f"https://api.themoviedb.org/3/find/{ids['tvdb']}?{q}&external_source=tvdb_id").get(f'{genre}_results')
+            chemin = l[0].get('poster_path') if l else None
+    except Exception as e:
+        log(f'affiche : {type(e).__name__}')          # jamais le détail : l'adresse contient la clé
+        return IMAGE
+    _pochettes[k] = f'https://image.tmdb.org/t/p/w500{chemin}' if chemin else IMAGE
+    return _pochettes[k]
+
+
 # ------------------------------------------------------------ boucle
 def champ(s):
     s = re.sub(r'[\t\r\n]+', ' ', s).strip()[:120]
@@ -179,7 +219,9 @@ def champ(s):
 
 
 def commande(m):
-    return '\t'.join(['SET', champ(m['titre']), champ(m['artiste']), champ(m['album']), pochette(m),
+    video = m.get('genre') == 'regarde'
+    return '\t'.join(['SET', 'regarde' if video else 'ecoute', 'Plex' if video else 'Plexamp',
+                      champ(m['titre']), champ(m['artiste']), champ(m['album']), affiche(m) if video else pochette(m),
                       str(int(m['debut'])), str(int(m['debut'] + m['duree'])), *m.get('liens', ('-', '-'))])
 
 
@@ -208,7 +250,7 @@ def boucle():
             m = lecture()
             if change(avant, m):
                 p.stdin.write((commande(m) if m else 'CLEAR') + '\n')
-                log(f"{m['artiste']} — {m['titre']}" if m else 'plus de musique')
+                log(f"{m['artiste']} — {m['titre']}" if m else 'plus rien')
                 avant = m
         except BrokenPipeError:
             continue
@@ -223,7 +265,7 @@ if __name__ == '__main__':
         sys.exit('PLEX_USER manquant : nom du compte Plex à suivre.')
     if mode == 'voir':
         m = lecture()
-        print(commande(m).replace('\t', ' | ') if m else 'Aucune musique en cours pour ce compte.')
+        print(commande(m).replace('\t', ' | ') if m else 'Rien à afficher pour ce compte.')
         sys.exit()
     if not CLIENT.isdigit():
         sys.exit('DISCORD_CLIENT_ID manquant.')

@@ -52,6 +52,27 @@ class Tests(unittest.TestCase):
         S.web = web
         c = S.commande(m).split('\t')
         s.assertEqual(c[1:5] + [c[6]], ['regarde', 'Plex', 'Série', 'S02E05 · Ép', 'https://image.tmdb.org/t/p/w500/p.jpg'])
+    def test_masque(s):
+        S.VIDEOS, S.MASQUES = ['Séries'], {'tqt', 'famille'}
+        s.addCleanup(setattr, S, 'VIDEOS', [])
+        s.addCleanup(setattr, S, 'MASQUES', set())
+        ep = piste(typ='episode', librarySectionTitle='Séries', parentRatingKey='6', grandparentRatingKey='8', index=1, parentIndex=1)
+        def cas(fiches, *autres):
+            S._masques.clear()
+            def web(u, *a, **k):
+                if 'sessions' in u: return {'MediaContainer': {'Metadata': [ep, *autres]}}
+                if 'metadata/5,6,8' in u:
+                    if fiches is None: raise OSError
+                    return {'MediaContainer': {'Metadata': fiches}}
+                return {'MediaContainer': {'machineIdentifier': 'S'}}
+            S.web = web
+            return S.lecture()
+        s.assertIsNotNone(cas([{}, {}, {'Label': [{'tag': 'Overlay'}]}]))
+        s.assertIsNone(cas([{}, {}, {'Label': [{'tag': 'Overlay'}, {'tag': 'Tqt'}]}]))
+        s.assertIsNone(cas([{'Label': [{'tag': 'FAMILLE'}]}, {}, {}]))
+        s.assertIsNone(cas(None))                                    # Plex muet : masqué
+        s.assertIsNone(cas([{}]))                                    # réponse incomplète : masqué
+        s.assertEqual(cas([{}, {}, {'Label': [{'tag': 'tqt'}]}], piste())['genre'], 'ecoute')
     def test_change(s):
         a = {'cle': '1', 'debut': 1000}
         for b, v in ((None, True), (dict(a, debut=1010), False), (dict(a, debut=1030), True), (dict(a, debut=990), True), (dict(a, cle='2'), True)):

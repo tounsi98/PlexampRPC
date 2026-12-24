@@ -22,6 +22,6 @@ Le titre, la pochette et un bouton ouvrent l'album dans Plex.
 `LIEN_PLEXAMP: "1"` ajoute un bouton Plexamp pour téléphone, coupé par défaut : depuis Discord sur iPhone, il ouvre Safari.
 Ces liens rendent public l'identifiant du serveur Plex (sans donner d'accès) : `LIENS: "0"` dans `docker-compose.yml` les retire.
 
-Vidéos : `VIDEOS=Films,Séries` dans `.env` affiche « Regarde Plex » pour ces bibliothèques (vide : musique seulement) ; `TMDB_API_KEY` ajoute les affiches.
+Vidéos : `VIDEOS=Films,Séries` dans `.env` affiche « Regarde Plex » pour ces bibliothèques (vide : musique seulement) ; `TMDB_API_KEY` ajoute les affiches. `ETIQUETTES_MASQUEES=Privé` cache les vidéos portant cette étiquette Plex (film, épisode, saison ou série).
 
 Tests : `python3 tests/test_statut.py`

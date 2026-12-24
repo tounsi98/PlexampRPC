@@ -29,6 +29,7 @@ SCOPES = 'openid sdk.social_layer_presence'
 INTERVALLE = 5
 VIDEOS = [b.strip() for b in E('VIDEOS', '').split(',') if b.strip()]     # bibliothèques affichées en « Regarde » ; vide = aucune
 TMDB = E('TMDB_API_KEY', '')
+MASQUES = {b.strip().casefold() for b in E('ETIQUETTES_MASQUEES', '').split(',') if b.strip()}
 IMAGE = 'https://raw.githubusercontent.com/Dyvinia/PlexampRPC/master/Resources/PlexIcon.png'
 UA = {'User-Agent': 'plex-statut/1.0'}
 
@@ -138,6 +139,29 @@ def liens(x):
     return plex, f'https://listen.plex.tv/track/{m[1]}?{urllib.parse.urlencode(q)}'
 
 
+_masques = {}
+
+
+def masque(x):
+    """Vrai si le film, l'épisode, sa saison ou sa série porte une étiquette masquée. Dans le doute (Plex muet) : masqué."""
+    if not MASQUES:
+        return False
+    fiches = tuple(x[k] for k in ('ratingKey', 'parentRatingKey', 'grandparentRatingKey') if x.get(k))
+    vu = _masques.get(fiches)
+    if vu and time.time() - vu[0] < 60:                 # relu chaque minute : une étiquette ajoutée en cours de film compte
+        return vu[1]
+    try:
+        l = web(f"{PLEX}/library/metadata/{','.join(fiches)}", h={'Accept': 'application/json', 'X-Plex-Token': jeton_plex()})
+        l = l['MediaContainer']['Metadata']
+        r = len(l) < len(set(fiches)) or any(e['tag'].casefold() in MASQUES for f in l for e in f.get('Label', []))
+    except Exception as e:
+        log(f'étiquettes illisibles, vidéo masquée : {type(e).__name__}')
+        return True
+    _masques.clear()
+    _masques[fiches] = time.time(), r
+    return r
+
+
 def lecture():
     """Ce que regarde ou écoute le compte suivi (la vidéo passe avant la musique), ou None (rien, pause, exclu)."""
     mc = web(f'{PLEX}/status/sessions', h={'Accept': 'application/json', 'X-Plex-Token': jeton_plex()})['MediaContainer']
@@ -151,10 +175,12 @@ def lecture():
         if t == 'track':
             musique = musique or m | {'genre': 'ecoute', 'titre': x['title'], 'album': x.get('parentTitle') or x['title'],
                                       'artiste': x.get('originalTitle') or x.get('grandparentTitle', ''), 'liens': liens(x)}
-        elif t == 'movie' and bib in VIDEOS:
+        elif t not in ('movie', 'episode') or bib not in VIDEOS or masque(x):
+            continue
+        elif t == 'movie':
             return m | {'genre': 'regarde', 'titre': x['title'], 'artiste': str(x.get('year') or 'Film'), 'album': x['title'],
                         'liens': liens(x), 'fiche': x.get('ratingKey')}
-        elif t == 'episode' and bib in VIDEOS:
+        else:
             serie = x.get('grandparentTitle') or x['title']
             return m | {'genre': 'regarde', 'titre': serie, 'album': serie, 'liens': liens(x), 'fiche': x.get('grandparentRatingKey'),
                         'artiste': f"S{x.get('parentIndex', 0):02d}E{x.get('index', 0):02d} · {x['title']}"}
@@ -220,7 +246,7 @@ def champ(s):
 
 def commande(m):
     video = m.get('genre') == 'regarde'
-    return '\t'.join(['SET', 'regarde' if video else 'ecoute', 'Plex' if video else 'Plexamp',
+    return '\t'.join(['SET', 'regarde' if video else 'ecoute', 'Plex',
                       champ(m['titre']), champ(m['artiste']), champ(m['album']), affiche(m) if video else pochette(m),
                       str(int(m['debut'])), str(int(m['debut'] + m['duree'])), *m.get('liens', ('-', '-'))])
 

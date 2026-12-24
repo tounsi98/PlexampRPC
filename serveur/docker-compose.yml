@@ -10,6 +10,7 @@ services:
       PLEX_USER: ${PLEX_USER:?nom du compte Plex à suivre}
       DISCORD_CLIENT_ID: ${DISCORD_CLIENT_ID:?identifiant de l'application Discord}
       VIDEOS: ${VIDEOS:-}
+      ETIQUETTES_MASQUEES: ${ETIQUETTES_MASQUEES:-}
       TMDB_API_KEY: ${TMDB_API_KEY:-}
     volumes:
       - ./data:/data

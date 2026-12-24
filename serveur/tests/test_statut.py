@@ -27,6 +27,9 @@ class Tests(unittest.TestCase):
         S._serveur = ''
         S.web = lambda *a, **k: {'MediaContainer': {'machineIdentifier': 'SRV'}}
         x = {'ratingKey': '5', 'parentRatingKey': '4', 'guid': 'plex://track/ab12', 'parentGuid': 'plex://album/c3', 'grandparentGuid': 'local://9'}
+        s.assertEqual(S.liens(x)[1], '-')
+        os.environ['LIEN_PLEXAMP'] = '1'
+        s.addCleanup(os.environ.pop, 'LIEN_PLEXAMP')
         p, a = S.liens(x)
         s.assertEqual(p, 'https://app.plex.tv/desktop/#!/server/SRV/details?key=%2Flibrary%2Fmetadata%2F4')
         s.assertEqual(a, 'https://listen.plex.tv/track/ab12?source=SRV&key=%2Flibrary%2Fmetadata%2F5&parentGuid=c3')

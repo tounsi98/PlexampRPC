@@ -126,7 +126,7 @@ def liens(x):
     album = x.get('parentRatingKey')
     plex = f'https://app.plex.tv/desktop/#!/server/{_serveur}/details?key={cle(album)}' if album else '-'
     m = re.fullmatch(r'plex://track/([0-9a-f]+)', x.get('guid', ''))
-    if not m:
+    if not m or E('LIEN_PLEXAMP', '0') != '1':        # coupé : sur iPhone, Discord ouvre Safari au lieu de l'appli
         return plex, '-'
     q = {'source': _serveur, 'key': f"/library/metadata/{x.get('ratingKey')}"}
     for k in ('parentGuid', 'grandparentGuid'):

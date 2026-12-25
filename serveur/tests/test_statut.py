@@ -1,4 +1,4 @@
-import os, stat, sys, tempfile, time, unittest, urllib.error, io
+import io, json, os, stat, sys, tempfile, time, unittest, urllib.error
 T = tempfile.mkdtemp()
 os.environ.update(PLEX_USER='Moi', DATA_DIR=T, DISCORD_CLIENT_ID='1', PLEX_TOKEN='x', PRESENCE_BIN=f'{T}/faux')
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -94,17 +94,60 @@ class Tests(unittest.TestCase):
         def ko(*a, **k): raise urllib.error.HTTPError('u', 400, 'x', {}, io.BytesIO(b'{}'))
         S.web = ko
         s.assertRaises(SystemExit, S.jeton)
-    def test_boucle(s):
-        with open(S.PRESENCE, 'w') as f: f.write(f'#!/bin/sh\ncat >> {T}/recu\n')
+    def test_comptes(s):
+        l = [piste(u='Pseudo', User={'title': 'Prénom Nom', 'id': '42'}), piste(u='Moi', User={'title': 'Moi', 'id': '1'}, title='M')]
+        S.web = lambda *a, **k: {'MediaContainer': {'machineIdentifier': 'S'}}
+        s.assertEqual(S.lecture({'id': '42', 'nom': 'Pseudo'}, l)['titre'], 'T')
+        s.assertIsNone(S.lecture({'id': '43', 'nom': 'Prénom Nom'}, l))         # l'identifiant fait foi
+        s.assertEqual(S.lecture({'nom': 'moi'}, l)['titre'], 'M')
+        S.VIDEOS = ['Films']
+        s.addCleanup(setattr, S, 'VIDEOS', [])
+        f = [piste(typ='movie', librarySectionTitle='Films', User={'id': '42'})]
+        s.assertIsNone(S.lecture({'id': '42', 'nom': 'x', 'videos': False}, f))
+        s.assertIsNotNone(S.lecture({'id': '42', 'nom': 'x', 'videos': True}, f))
+    def boucle(s, lectures):
+        with open(S.PRESENCE, 'w') as f: f.write(f'#!/bin/sh\ncat >> {T}/recu$$\n')
         os.chmod(S.PRESENCE, 0o755)
+        suite, anc = iter(lectures), (S.sessions, S.pochette, S.INTERVALLE)
+        S.sessions, S.pochette, S.INTERVALLE = lambda: next(suite), lambda m: '-', .05
+        try: s.assertRaises(StopIteration, S.boucle)
+        finally: S.sessions, S.pochette, S.INTERVALLE = anc
+        return sorted([[l.split('\t')[0] for l in open(f'{T}/{n}')] for n in os.listdir(T) if n.startswith('recu')])
+    def test_boucle(s):
+        S.web = lambda *a, **k: {'sub': '777', 'MediaContainer': {'machineIdentifier': 'S'}}
         S.garder({'access_token': 'JET', 'refresh_token': 'r', 'expires_in': 999999})
-        m = {'cle': '1', 'titre': 'Tt', 'artiste': 'Aa', 'album': 'Bb', 'debut': 1000.0, 'duree': 9}
-        suite = iter([None, m, m, None])
-        S.lecture, S.pochette, S.INTERVALLE, anc, poc = lambda: next(suite), lambda m: '-', .05, S.lecture, S.pochette
-        try: s.assertRaises((StopIteration, RuntimeError), S.boucle)
-        finally: S.lecture, S.pochette = anc, poc
-        time.sleep(.3)
-        s.assertEqual([l.split('\t')[0] for l in open(f'{T}/recu').read().splitlines()], ['TOKEN', 'SET', 'CLEAR'])
+        S.garder({'access_token': 'J2', 'refresh_token': 'r', 'expires_in': 999999}, f'{S.COMPTES}/888.json', id='42', nom='b', videos=True)
+        a, b = piste(User={'title': 'Moi', 'id': '1'}), piste(User={'title': 'zz', 'id': '42'})
+        r = s.boucle([[], [a], [a], [a, b], []])
+        s.assertEqual([[c.strip() for c in x] for x in r], [['TOKEN', 'SET', 'CLEAR']] * 2)
+        s.assertFalse(os.path.exists(S.JETONS))
+        s.assertEqual(sorted(os.listdir(S.COMPTES)), ['777.json', '888.json'])
+    def test_inscriptions(s):
+        S.ECHANGE = f'{T}/ech'
+        s.addCleanup(setattr, S, 'ECHANGE', '')
+        lu = lambda i: json.load(open(f'{S.ECHANGE}/reponses/{i}.json'))['etat']
+        def demande(i, **k):
+            S.ecrire(f'{S.ECHANGE}/demandes/{i}.json', {'demande': 'n1', 'id': 42, 'nom': 'x', 'videos': True} | k); S.inscriptions({})
+        rev, etat = [], ['authorization_pending']
+        def web(u, data=None, h=None):
+            if 'device/authorize' in u: return {'device_code': 'd', 'user_code': 'ABCD', 'verification_uri_complete': 'https://x', 'expires_in': 600, 'interval': 0}
+            if 'userinfo' in u: return {'sub': '500'}
+            if etat[0]: raise urllib.error.HTTPError('u', 400, 'x', {}, io.BytesIO(json.dumps({'error': etat[0]}).encode()))
+            return {'access_token': 'a', 'refresh_token': 'r', 'expires_in': 999999}
+        S.web, anc = web, S.revoquer
+        S.revoquer = lambda j: rev.append(j) or True
+        s.addCleanup(setattr, S, 'revoquer', anc)
+        demande('500', action='activer'); s.assertEqual(lu('500'), 'code')
+        etat[0] = ''; S.inscriptions({}); s.assertEqual(lu('500'), 'relie')
+        c = json.load(open(f'{S.COMPTES}/500.json')); s.assertEqual((c['id'], c['videos']), ('42', True))
+        demande('500', action='activer', videos=False); s.assertEqual(lu('500'), 'relie')
+        c = json.load(open(f'{S.COMPTES}/500.json')); s.assertEqual((c['access_token'], c['videos']), ('a', False))
+        demande('501', action='activer'); S.inscriptions({}); s.assertEqual(lu('501'), 'autre_compte')
+        s.assertFalse(os.path.exists(f'{S.COMPTES}/501.json')); s.assertEqual(len(rev), 1)
+        etat[0] = 'access_denied'; demande('502', action='activer'); s.assertEqual(lu('502'), 'refuse')
+        demande('500', action='desactiver'); s.assertEqual(lu('500'), 'retire'); s.assertFalse(os.path.exists(f'{S.COMPTES}/500.json'))
+        demande('500', action='desactiver'); s.assertEqual(lu('500'), 'absent')
+        s.assertEqual(os.listdir(f'{S.ECHANGE}/demandes'), [])
 
 
 unittest.main()

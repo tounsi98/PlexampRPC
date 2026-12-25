@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
-"""Musique (et vidéos, si VIDEOS est réglé) de UN compte Plex, quel que soit l'appareil (Plexamp iOS compris) → statut Discord.
+"""Musique (et vidéos, si VIDEOS est réglé) de comptes Plex, quel que soit l'appareil (Plexamp iOS compris) → statut Discord.
 
-  plex_statut.py lier    relie le compte Discord (code à saisir sur discord.com/activate), une seule fois
+  plex_statut.py lier    relie le compte Discord de PLEX_USER (code à saisir sur discord.com/activate), une seule fois
   plex_statut.py         tourne en continu
   plex_statut.py voir    affiche ce qui serait publié, sans Discord
 
 Réglages par variables d'environnement : voir README.md.
 """
+import glob
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import time
@@ -22,7 +24,9 @@ API = 'https://discord.com/api/v10'
 PLEX = E('PLEX_URL', 'http://127.0.0.1:32400').rstrip('/')
 COMPTE = E('PLEX_USER', '')
 DATA = E('DATA_DIR', '/data')
-JETONS = f'{DATA}/discord.json'
+JETONS = f'{DATA}/discord.json'          # écrit par « lier », rangé dans COMPTES au démarrage
+COMPTES = f'{DATA}/comptes'              # <identifiant Discord>.json : jetons, compte Plex, réglages
+ECHANGE = E('ECHANGE_DIR', '')           # demandes/ et reponses/ : d'autres personnes s'inscrivent (bot Discord) ; vide = désactivé
 PRESENCE = E('PRESENCE_BIN', '/app/presence')
 CLIENT, SECRET = E('DISCORD_CLIENT_ID', ''), E('DISCORD_CLIENT_SECRET', '')
 SCOPES = 'openid sdk.social_layer_presence'
@@ -55,13 +59,17 @@ def oauth(chemin, **data):
     return web(f'{API}/oauth2/{chemin}', data, h)
 
 
-def garder(j):
-    j = {k: j[k] for k in ('access_token', 'refresh_token')} | {'fin': time.time() + j['expires_in']}
-    fd = os.open(JETONS + '.tmp', os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+def ecrire(chemin, j):
+    os.makedirs(os.path.dirname(chemin), exist_ok=True)
+    fd = os.open(chemin + '.tmp', os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, 'w') as f:
         json.dump(j, f)
-    os.replace(JETONS + '.tmp', JETONS)
+    os.replace(chemin + '.tmp', chemin)
     return j
+
+
+def garder(j, chemin=JETONS, **plus):
+    return ecrire(chemin, plus | {k: j[k] for k in ('access_token', 'refresh_token')} | {'fin': time.time() + j['expires_in']})
 
 
 def lier():
@@ -85,17 +93,33 @@ def lier():
     return 1
 
 
-def jeton():
+def qui(jeton_discord):
+    """Identifiant du compte Discord qui a donné l'accès."""
+    return web(f'{API}/oauth2/userinfo', h={'Authorization': f'Bearer {jeton_discord}'})['sub']
+
+
+def revoquer(j):
+    try:
+        urllib.request.urlopen(urllib.request.Request(f'{API}/oauth2/token/revoke', urllib.parse.urlencode(
+            {'client_id': CLIENT, 'token': j['refresh_token'], 'token_type_hint': 'refresh_token'}).encode(), UA), timeout=15).close()
+        return True
+    except (OSError, KeyError) as e:
+        log(f'révocation : {type(e).__name__}')
+        return False
+
+
+def jeton(chemin=JETONS):
     """Jeton valide, renouvelé un jour avant la fin. SystemExit si le compte doit être relié de nouveau."""
     try:
-        with open(JETONS) as f:
+        with open(chemin) as f:
             j = json.load(f)
     except FileNotFoundError:
         raise SystemExit('Compte Discord non relié : lance « plex_statut.py lier ».')
     if j['fin'] - time.time() > 86400:
         return j['access_token']
     try:
-        return garder(oauth('token', grant_type='refresh_token', refresh_token=j['refresh_token']))['access_token']
+        return garder(oauth('token', grant_type='refresh_token', refresh_token=j['refresh_token']), chemin, **{
+            k: j[k] for k in ('id', 'nom', 'videos') if k in j})['access_token']
     except urllib.error.HTTPError as e:
         if e.code in (400, 401):
             raise SystemExit('Discord a révoqué l’accès : relance « plex_statut.py lier ».')
@@ -157,17 +181,28 @@ def masque(x):
     except Exception as e:
         log(f'étiquettes illisibles, vidéo masquée : {type(e).__name__}')
         return True
-    _masques.clear()
+    if len(_masques) > 200:
+        _masques.clear()
     _masques[fiches] = time.time(), r
     return r
 
 
-def lecture():
-    """Ce que regarde ou écoute le compte suivi (la vidéo passe avant la musique), ou None (rien, pause, exclu)."""
-    mc = web(f'{PLEX}/status/sessions', h={'Accept': 'application/json', 'X-Plex-Token': jeton_plex()})['MediaContainer']
+def sessions():
+    return web(f'{PLEX}/status/sessions', h={'Accept': 'application/json', 'X-Plex-Token': jeton_plex()})['MediaContainer'].get('Metadata', [])
+
+
+def sien(x, compte):
+    """L'identifiant Plex fait foi : le nom affiché dans les lectures n'est pas toujours celui du compte."""
+    u = x.get('User', {})
+    return str(u.get('id')) == str(compte['id']) if compte.get('id') else u.get('title', '').lower() == compte['nom'].lower()
+
+
+def lecture(compte=None, en_cours=None):
+    """Ce que regarde ou écoute ce compte (la vidéo passe avant la musique), ou None (rien, pause, exclu)."""
+    compte = compte or {'nom': COMPTE}
     musique = None
-    for x in mc.get('Metadata', []):
-        if x.get('User', {}).get('title', '').lower() != COMPTE.lower() \
+    for x in sessions() if en_cours is None else en_cours:
+        if not sien(x, compte) \
                 or x.get('Player', {}).get('state') not in ('playing', 'buffering'):
             continue
         t, bib = x.get('type'), x.get('librarySectionTitle', '')
@@ -175,7 +210,7 @@ def lecture():
         if t == 'track':
             musique = musique or m | {'genre': 'ecoute', 'titre': x['title'], 'album': x.get('parentTitle') or x['title'],
                                       'artiste': x.get('originalTitle') or x.get('grandparentTitle', ''), 'liens': liens(x)}
-        elif t not in ('movie', 'episode') or bib not in VIDEOS or masque(x):
+        elif t not in ('movie', 'episode') or not compte.get('videos', True) or bib not in VIDEOS or masque(x):
             continue
         elif t == 'movie':
             return m | {'genre': 'regarde', 'titre': x['title'], 'artiste': str(x.get('year') or 'Film'), 'album': x['title'],
@@ -259,35 +294,190 @@ def change(avant, m):
     return m['cle'] != avant['cle'] or d > 20 or d < -5
 
 
-def boucle():
-    p, avant, tok, essai = None, None, None, 0
-    while True:
-        t = jeton()
-        if p is None or p.poll() is not None:
-            if p is not None:
-                essai = min(essai + 1, 6)
-                log(f'programme Discord arrêté (code {p.returncode}), relance dans {10 * essai} s')
-                time.sleep(10 * essai)
-            p, avant, tok = subprocess.Popen([PRESENCE], stdin=subprocess.PIPE, text=True, bufsize=1), None, None
+class Publieur:
+    """Le statut d'une personne : un programme Discord par compte."""
+
+    def __init__(self, chemin):
+        self.chemin, self.p, self.avant, self.tok, self.essai, self.reprise = chemin, None, None, None, 0, 0
+        self.court = os.path.basename(chemin)[-9:-5]                   # fin de l'identifiant, pour le journal
+
+    def tour(self, en_cours):
+        if time.time() < self.reprise:
+            return
+        t = jeton(self.chemin)
+        with open(self.chemin) as f:
+            compte = json.load(f)
+        if self.p is None or self.p.poll() is not None:
+            if self.p is not None:
+                self.essai, code, self.p = min(self.essai + 1, 6), self.p.returncode, None
+                self.reprise = time.time() + 10 * self.essai
+                log(f'…{self.court} : programme Discord arrêté (code {code}), relance dans {10 * self.essai} s')
+                return
+            self.p, self.avant, self.tok = subprocess.Popen([PRESENCE], stdin=subprocess.PIPE, text=True, bufsize=1), None, None
         try:
-            if t != tok:
-                p.stdin.write(f'TOKEN\t{t}\n')
-                tok = t
-            m = lecture()
-            if change(avant, m):
-                p.stdin.write((commande(m) if m else 'CLEAR') + '\n')
-                log(f"{m['artiste']} — {m['titre']}" if m else 'plus rien')
-                avant = m
+            if t != self.tok:
+                self.p.stdin.write(f'TOKEN\t{t}\n')
+                self.tok = t
+            m = lecture(compte, en_cours)
+            if change(self.avant, m):
+                self.p.stdin.write((commande(m) if m else 'CLEAR') + '\n')
+                log(f"…{self.court} : {m['genre'] if m else 'plus rien'}")          # pas le titre : c'est la vie privée des autres
+                self.avant = m
         except BrokenPipeError:
+            pass
+
+    def arreter(self):
+        """Fermer l'entrée efface le statut (presence.cpp)."""
+        if self.p is None:
+            return
+        try:
+            self.p.stdin.close()
+            self.p.wait(5)
+        except (OSError, subprocess.TimeoutExpired):
+            self.p.kill()
+            self.p.wait()
+        self.p = None
+
+
+# ------------------------------------------------------------ inscriptions demandées par le bot
+_attente = {}
+
+
+def repondre(ident, demande, etat, **k):
+    ecrire(f'{ECHANGE}/reponses/{ident}.json', {'demande': demande, 'etat': etat, 't': time.time()} | k)
+
+
+def inscriptions(publieurs):
+    """demandes/<identifiant Discord>.json : {"demande", "action": "activer|desactiver", "id", "nom", "videos"}."""
+    for f in glob.glob(f'{ECHANGE}/demandes/*.json'):
+        ident = os.path.basename(f)[:-5]
+        try:
+            with open(f) as h:
+                d = json.load(h)
+        except (OSError, ValueError):
+            d = {}
+        os.remove(f)
+        if not ident.isdigit() or not d.get('demande'):
             continue
+        chemin = f'{COMPTES}/{ident}.json'
+        try:
+            with open(chemin) as h:
+                compte = json.load(h)
+        except (OSError, ValueError):
+            compte = None
+        try:
+            if d.get('action') == 'desactiver':
+                _attente.pop(ident, None)
+                if ident in publieurs:
+                    publieurs.pop(ident).arreter()
+                if compte:
+                    os.remove(chemin)
+                repondre(ident, d['demande'], 'retire' if compte else 'absent', revoque=bool(compte) and revoquer(compte))
+            elif d.get('action') == 'activer' and d.get('id'):
+                reglages = {'id': str(d['id']), 'nom': str(d.get('nom', '')), 'videos': bool(d.get('videos'))}
+                if compte:
+                    ecrire(chemin, compte | reglages)
+                    repondre(ident, d['demande'], 'relie')
+                    continue
+                a = oauth('device/authorize', scope=SCOPES)
+                _attente[ident] = {'d': d['demande'], 'code': a['device_code'], 'pause': a.get('interval', 5), 'reglages': reglages,
+                                   'prochain': time.time() + a.get('interval', 5), 'fin': time.time() + a['expires_in']}
+                repondre(ident, d['demande'], 'code', url=a['verification_uri_complete'], code=a['user_code'], fin=time.time() + a['expires_in'])
         except (OSError, ValueError, KeyError) as e:
-            log(f'Plex injoignable : {type(e).__name__}')
-        time.sleep(INTERVALLE)
+            log(f'inscription …{ident[-4:]} : {type(e).__name__}')
+            repondre(ident, d['demande'], 'erreur')
+    for ident, a in list(_attente.items()):
+        if time.time() > a['fin']:
+            del _attente[ident]
+            repondre(ident, a['d'], 'expire')
+        elif time.time() >= a['prochain']:
+            a['prochain'] = time.time() + a['pause']
+            try:
+                j = oauth('token', grant_type='urn:ietf:params:oauth:grant-type:device_code', device_code=a['code'])
+            except urllib.error.HTTPError as e:
+                try:
+                    err = json.loads(e.read() or b'{}').get('error', '')
+                except ValueError:
+                    err = ''
+                if err == 'slow_down':
+                    a['pause'] += 5
+                elif err != 'authorization_pending' and e.code < 500 and e.code != 429:
+                    del _attente[ident]
+                    repondre(ident, a['d'], 'refuse')
+                continue
+            except OSError:
+                continue
+            del _attente[ident]
+            try:
+                bon = qui(j['access_token']) == ident                   # sinon le statut irait sur le profil de quelqu'un d'autre
+            except (OSError, ValueError, KeyError):
+                revoquer(j)
+                repondre(ident, a['d'], 'erreur')
+                continue
+            if bon:
+                garder(j, f'{COMPTES}/{ident}.json', **a['reglages'])
+                log(f'…{ident[-4:]} : compte relié')
+            else:
+                revoquer(j)
+            repondre(ident, a['d'], 'relie' if bon else 'autre_compte')
+
+
+def ranger():
+    """Compte relié par « lier » → COMPTES, comme les autres."""
+    if not os.path.exists(JETONS) or not COMPTE:
+        return
+    t = jeton()
+    with open(JETONS) as f:
+        j = json.load(f)
+    ecrire(f'{COMPTES}/{qui(t)}.json', j | {'nom': COMPTE, 'videos': True})
+    os.remove(JETONS)
+    log('compte principal rangé avec les autres')
+
+
+def boucle():
+    publieurs, plex_ko = {}, False
+    os.makedirs(COMPTES, exist_ok=True)
+    if ECHANGE:
+        for d in ('demandes', 'reponses'):
+            os.makedirs(f'{ECHANGE}/{d}', exist_ok=True)
+    signal.signal(signal.SIGTERM, lambda *a: sys.exit(0))
+    try:
+        while True:
+            try:
+                ranger()
+            except OSError as e:
+                log(f'Discord injoignable : {type(e).__name__}')
+            if ECHANGE:
+                inscriptions(publieurs)
+            relies = {os.path.basename(f)[:-5]: f for f in glob.glob(f'{COMPTES}/*.json')}
+            for i in set(publieurs) - set(relies):
+                publieurs.pop(i).arreter()
+            try:
+                en_cours, plex_ko = sessions(), False
+            except (OSError, ValueError, KeyError) as e:
+                if not plex_ko:
+                    log(f'Plex injoignable : {type(e).__name__}')
+                en_cours, plex_ko = None, True
+            for i, f in relies.items():
+                p = publieurs.setdefault(i, Publieur(f))
+                try:
+                    if en_cours is not None:
+                        p.tour(en_cours)
+                except SystemExit:                                      # accès retiré par la personne dans Discord
+                    log(f'…{i[-4:]} : accès retiré, compte oublié')
+                    publieurs.pop(i).arreter()
+                    os.remove(f)
+                except (OSError, ValueError, KeyError) as e:
+                    log(f'…{i[-4:]} : {type(e).__name__}')
+            time.sleep(INTERVALLE)
+    finally:
+        for p in publieurs.values():
+            p.arreter()
 
 
 if __name__ == '__main__':
     mode = sys.argv[1] if len(sys.argv) > 1 else ''
-    if not COMPTE and mode != 'lier':
+    if not COMPTE and (mode == 'voir' or not ECHANGE and mode != 'lier'):
         sys.exit('PLEX_USER manquant : nom du compte Plex à suivre.')
     if mode == 'voir':
         m = lecture()

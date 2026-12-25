@@ -8,10 +8,12 @@ services:
     environment:
       PLEX_URL: http://127.0.0.1:32400
       PLEX_USER: ${PLEX_USER:?nom du compte Plex à suivre}
+      ECHANGE_DIR: /echange
       DISCORD_CLIENT_ID: ${DISCORD_CLIENT_ID:?identifiant de l'application Discord}
       VIDEOS: ${VIDEOS:-}
       ETIQUETTES_MASQUEES: ${ETIQUETTES_MASQUEES:-}
       TMDB_API_KEY: ${TMDB_API_KEY:-}
     volumes:
       - ./data:/data
+      - ${ECHANGE:-./data/echange}:/echange
       - ${PLEX_PREFERENCES:?chemin de Preferences.xml}:/plex/Preferences.xml:ro
